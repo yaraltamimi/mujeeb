@@ -7,6 +7,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import pg from "pg";
 import crypto from "crypto";
+import { registerMujeebRoutes } from "./mujeeb_routes.js";
 
 const { Pool } = pg;
 
@@ -77,7 +78,7 @@ app.set("trust proxy", 1);
 app.use(
   cors({
     origin: corsOrigins && corsOrigins.length ? corsOrigins : true,
-    methods: ["GET", "POST", "OPTIONS"],
+    methods: ["GET", "POST", "PATCH", "DELETE", "PUT", "OPTIONS"],
     allowedHeaders: ["Authorization", "Content-Type"],
     credentials: true,
   })
@@ -100,7 +101,7 @@ function signToken(user) {
 
 async function getUserById(id) {
   const { rows } = await pool.query(
-    `SELECT id, email, display_name, email_verified FROM users WHERE id = $1`,
+    `SELECT id, email, display_name, email_verified, is_admin FROM users WHERE id = $1`,
     [id]
   );
   return rows[0] || null;
@@ -113,6 +114,7 @@ function mapUser(row) {
     email: row.email,
     displayName: row.display_name,
     emailVerified: row.email_verified,
+    isAdmin: Boolean(row.is_admin),
   };
 }
 
@@ -171,7 +173,7 @@ router.post("/auth/register", async (req, res) => {
     const { rows } = await pool.query(
       `INSERT INTO users (email, password_hash, display_name, email_verified, verification_code_hash, verification_expires_at)
        VALUES ($1, $2, $3, FALSE, $4, $5)
-       RETURNING id, email, display_name, email_verified`,
+       RETURNING id, email, display_name, email_verified, is_admin`,
       [email, passwordHash, displayName, codeHash, expires]
     );
 
@@ -208,7 +210,7 @@ router.post("/auth/login", async (req, res) => {
       .toLowerCase();
     const password = String(req.body.password || "");
     const { rows } = await pool.query(
-      `SELECT id, email, display_name, email_verified, password_hash FROM users WHERE email = $1`,
+      `SELECT id, email, display_name, email_verified, is_admin, password_hash FROM users WHERE email = $1`,
       [email]
     );
     const row = rows[0];
@@ -253,7 +255,7 @@ router.post("/auth/verify-email", authMiddleware, async (req, res) => {
       return res.status(400).json({ error: "Enter the 4-digit code" });
     }
     const { rows } = await pool.query(
-      `SELECT id, email_verified, verification_code_hash, verification_expires_at FROM users WHERE id = $1`,
+      `SELECT id, email_verified, verification_code_hash, verification_expires_at, is_admin FROM users WHERE id = $1`,
       [req.userId]
     );
     const row = rows[0];
@@ -402,7 +404,27 @@ router.post("/auth/reset-password", async (req, res) => {
   }
 });
 
+registerMujeebRoutes(router, pool, authMiddleware);
+
 app.use(basePath || "/", router);
+
+async function bootstrapAdminEmails() {
+  const raw = process.env.ADMIN_EMAILS || "";
+  const emails = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (!emails.length) return;
+  try {
+    const { rowCount } = await pool.query(
+      `UPDATE users SET is_admin = TRUE WHERE lower(email) = ANY($1::text[])`,
+      [emails]
+    );
+    console.log(`[mujeeb] ADMIN_EMAILS: marked is_admin (${rowCount} row(s)); targets=${emails.join(", ")}`);
+  } catch (e) {
+    console.error("[mujeeb] ADMIN_EMAILS bootstrap skipped:", e.message);
+  }
+}
 
 const host = process.env.HOST || "0.0.0.0";
 const server = app.listen(port, host, () => {
@@ -414,6 +436,7 @@ const server = app.listen(port, host, () => {
         : "OFF in production — set SHOW_VERIFICATION_CODE=1"
     }`
   );
+  void bootstrapAdminEmails();
 });
 
 function shutdown(signal) {

@@ -7,6 +7,7 @@
     "node": ">=18.0.0"
   },
   "scripts": {
+    "import:data": "node import_mujeeb_dump.mjs",
     "start": "node index.js",
     "start:godaddy": "node server.js",
     "dev": "node --watch index.js"
