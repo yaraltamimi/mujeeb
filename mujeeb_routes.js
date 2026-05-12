@@ -313,4 +313,56 @@ export function registerMujeebRoutes(router, pool, authMiddleware) {
       res.status(500).json({ error: "Server error" });
     }
   });
+
+  router.get("/favorites", authMiddleware, async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT l.locationid, l.latitude, l.longitude, l.status, l.name, l.type, l.floor, l.mosqueid
+         FROM user_favorite uf
+         INNER JOIN location l ON l.locationid = uf.location_id
+         WHERE uf.user_id = $1
+         ORDER BY uf.created_at DESC`,
+        [req.userId]
+      );
+      res.json({ favorites: rows });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Server error" });
+    }
+  });
+
+  router.post("/favorites", authMiddleware, async (req, res) => {
+    const locationId = Number(req.body?.locationId);
+    if (!Number.isInteger(locationId) || locationId < 1) {
+      return res.status(400).json({ error: "locationId required" });
+    }
+    try {
+      const { rowCount } = await pool.query(
+        `INSERT INTO user_favorite (user_id, location_id) VALUES ($1, $2)
+         ON CONFLICT (user_id, location_id) DO NOTHING`,
+        [req.userId, locationId]
+      );
+      res.status(rowCount ? 201 : 200).json({ ok: true });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Server error" });
+    }
+  });
+
+  router.delete("/favorites/:locationId", authMiddleware, async (req, res) => {
+    const locationId = Number(req.params.locationId);
+    if (!Number.isInteger(locationId) || locationId < 1) {
+      return res.status(400).json({ error: "Invalid locationId" });
+    }
+    try {
+      await pool.query(`DELETE FROM user_favorite WHERE user_id = $1 AND location_id = $2`, [
+        req.userId,
+        locationId,
+      ]);
+      res.sendStatus(204);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Server error" });
+    }
+  });
 }
